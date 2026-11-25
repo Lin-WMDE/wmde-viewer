@@ -95,6 +95,11 @@ iced_wgpu = { path = "../libcosmic/iced/wgpu" }
 iced_widget = { path = "../libcosmic/iced/widget" }
 iced_winit = { path = "../libcosmic/iced/winit" }
 
+# WMDE: libcosmic's optional cosmic-launch takes switcheroo-control-zbus from the upstream
+# bindings repository by git; it stays in the lock even with the feature off.
+[patch."https://github.com/pop-os/dbus-settings-bindings"]
+switcheroo-control-zbus = { path = "../wmde-dbus-settings-bindings/switcheroo-control" }
+
 # WMDE: the release profile shared by every WMDE package.
 #  - panic = "abort" drops .eh_frame and .gcc_except_table; catch_unwind stops catching,
 #    which in this stack only guards SVG parsing in iced's vector backends.
