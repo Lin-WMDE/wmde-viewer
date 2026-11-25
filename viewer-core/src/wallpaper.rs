@@ -4,21 +4,22 @@
 // obvious, and both come from reading wmde-bg.
 //
 // The format. wmde-bg opens the file by its content with the `image` crate built for JPEG,
-// PNG, WebP, HDR and AVIF, plus the jxl-oxide hook for JPEG XL, and refuses a picture above
-// 1 GiB decoded. A file it cannot read gave a black desktop and no message, so anything it may
-// not read is decoded here and written as a PNG of our own. That includes AVIF, whose
-// container rotation its decoder ignores and libheif here applies.
+// PNG, WebP, HDR and AVIF, plus a JPEG XL hook, and refuses a picture above 1 GiB decoded. A
+// file it cannot read gave a black desktop and no message, so anything it may not read is
+// decoded here and written as a PNG of our own. That includes AVIF, whose container rotation
+// its decoder ignores and libheif here applies, and JPEG XL: wmde-bg decodes it with jxl-rs and
+// this process with jxl-oxide, so a file one takes the other may refuse (user decision
+// 2026-11-25: convert it rather than share a decoder).
 //
-// Where to write. `same-on-all` decides whether the daemon reads the `all` entry or the
+// Where to write. wmde-bg keeps backgrounds per theme mode; a picture set here goes to both,
+// so the desktop does not change when the mode does (user decision 2026-11-25, as Windows has
+// one background). `same-on-all` decides whether the daemon reads the `all` entry or the
 // per-output ones. A picture for all displays is written to both, and the switch stays the
 // person's; a picture for one display turns the switch off, which is what was asked. Everything
 // in an entry except the source is kept: how a background is fitted is chosen in the settings.
 
 use crate::{
-    LoadError, SaveError,
-    details::content_format,
-    loader::{load_for_wallpaper, register_jpeg_xl},
-    save_image,
+    LoadError, SaveError, details::content_format, loader::load_for_wallpaper, save_image,
 };
 use cosmic::cosmic_config::{self, ConfigGet, ConfigSet};
 use image::{ImageDecoder, ImageReader};
@@ -34,13 +35,12 @@ use std::{
     },
 };
 use thiserror::Error;
-use wmde_bg_config::{Config, Context, Entry, Source};
+use wmde_bg_config::{Config, Context, Entry, Mode, Source};
 
 /// Formats wmde-bg is given as they are, by content: the `image` features in
-/// `forks/wmde-bg/Cargo.toml` and the JPEG XL hook in its `main.rs`, less AVIF (see above).
-/// This process reads them with the same decoders, so `is_native` checks what wmde-bg will
-/// meet. The lists move together.
-const NATIVE: [&str; 5] = ["JPEG", "PNG", "WebP", "HDR", "JPEG XL"];
+/// `forks/wmde-bg/Cargo.toml`, less AVIF and JPEG XL (see above). This process reads them with
+/// the same decoders, so `is_native` checks what wmde-bg will meet. The lists move together.
+const NATIVE: [&str; 4] = ["JPEG", "PNG", "WebP", "HDR"];
 
 /// wmde-bg's `max_alloc` for a decoded picture, in `decode` of its `src/wallpaper.rs`.
 const DAEMON_MAX_ALLOC: u64 = 1024 * 1024 * 1024;
@@ -72,7 +72,6 @@ pub fn is_native(path: &Path) -> bool {
     if !content_format(path).is_some_and(|format| NATIVE.contains(&format)) {
         return false;
     }
-    register_jpeg_xl();
     let Ok(mut reader) = ImageReader::open(path).and_then(ImageReader::with_guessed_format) else {
         return false;
     };
@@ -135,15 +134,24 @@ pub fn set_wallpaper(path: &Path, output: Option<&str>) -> Result<PathBuf, Wallp
         write_png(&path, &dir)?
     };
 
-    let context = wmde_bg_config::context()?;
-    if !apply(&context, &source, output)? {
+    let contexts = [
+        wmde_bg_config::context_for(Mode::Dark)?,
+        wmde_bg_config::context_for(Mode::Light)?,
+    ];
+    let mut changed = false;
+    for context in &contexts {
+        changed |= apply(context, &source, output)?;
+    }
+    if !changed {
         // Nothing changed, and wmde-bg rereads a file only on a change: the same file set again
-        // after an edit kept the old picture. The switch written again makes it reread.
+        // after an edit kept the old picture. The switch of the mode on screen, written again,
+        // makes it reread.
+        let context = wmde_bg_config::context()?;
         context
             .0
             .set(wmde_bg_config::SAME_ON_ALL, context.same_on_all())?;
     }
-    forget_unused(&context, &dir);
+    forget_unused(&contexts, &dir);
     // A written PNG is not offered: it goes once no entry points at it.
     if native && let Err(err) = offer_in_settings(&source) {
         tracing::warn!(
@@ -264,20 +272,25 @@ fn put(context: &Context, config: &mut Config, entry: Entry) -> Result<bool, Wal
 
 /// Remove the written PNGs no entry points at any more. One on screen is never removed, and
 /// neither is anything but a PNG: a `.part` file is a save in progress.
-fn forget_unused(context: &Context, dir: &Path) {
-    let keys = std::iter::once(wmde_bg_config::DEFAULT_BACKGROUND.to_owned()).chain(
-        context
-            .backgrounds()
-            .into_iter()
-            .map(|output| output_key(&output)),
-    );
-    let used: HashSet<PathBuf> = keys
-        .filter_map(|key| match context.entry(&key) {
-            Ok(Entry {
-                source: Source::Path(path),
-                ..
-            }) => Some(path),
-            _ => None,
+fn forget_unused(contexts: &[Context], dir: &Path) {
+    // A file either mode still shows stays.
+    let used: HashSet<PathBuf> = contexts
+        .iter()
+        .flat_map(|context| {
+            std::iter::once(wmde_bg_config::DEFAULT_BACKGROUND.to_owned())
+                .chain(
+                    context
+                        .backgrounds()
+                        .into_iter()
+                        .map(|output| output_key(&output)),
+                )
+                .filter_map(|key| match context.entry(&key) {
+                    Ok(Entry {
+                        source: Source::Path(path),
+                        ..
+                    }) => Some(path),
+                    _ => None,
+                })
         })
         .collect();
     let Ok(files) = fs::read_dir(dir) else {

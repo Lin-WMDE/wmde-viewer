@@ -559,8 +559,9 @@ fn is_zune_supported(extension: &str) -> bool {
     )
 }
 
-/// WMDE: JPEG XL through jxl-oxide's decoder for the `image` crate, the one wmde-bg reads it
-/// with: the picture comes in its own depth, and `open_by_content` finds it by its signature.
+/// WMDE: JPEG XL through jxl-oxide's decoder for the `image` crate: the picture comes in its
+/// own depth, and `open_by_content` finds it by its signature. wmde-bg decodes JPEG XL with
+/// jxl-rs, so a wallpaper in it is written as a PNG first (`wallpaper::NATIVE`).
 pub(crate) fn register_jpeg_xl() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
