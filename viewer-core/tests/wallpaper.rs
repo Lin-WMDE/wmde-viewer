@@ -140,6 +140,9 @@ fn backgrounds_point_at_a_file_wmde_bg_reads_and_keep_the_rest_of_their_entries(
     for key in ["all", "output.A", "output.B"] {
         assert_eq!(source_of(&context, key), shown, "{key}");
     }
+    // Both theme modes get it: the desktop does not change when the mode does.
+    let light = wmde_bg_config::context_for(wmde_bg_config::Mode::Light).unwrap();
+    assert_eq!(source_of(&light, "all"), shown);
     assert_eq!(fitting("all"), (ScalingMode::Zoom, 42));
     assert_eq!(fitting("output.A"), (ScalingMode::Stretch, 7));
     assert!(context.same_on_all());
