@@ -87,9 +87,13 @@ fn backgrounds_point_at_a_file_wmde_bg_reads_and_keep_the_rest_of_their_entries(
         std::env::set_var("XDG_DATA_DIRS", home.path().join("system"));
     }
     let wallpapers = home.path().join("data/wmde/viewer/wallpaper");
+    // wmde-bg keeps backgrounds per theme mode since COSMIC 1.12; with no mode stored, the
+    // current one is dark.
     let switch = home
         .path()
-        .join("config/wmde/fun.wmde.Background/v1/same-on-all");
+        .join("config/wmde")
+        .join(wmde_bg_config::Mode::current().config_name())
+        .join("v1/same-on-all");
     let pictures = home.path().join("pictures");
     std::fs::create_dir_all(&pictures).unwrap();
 
