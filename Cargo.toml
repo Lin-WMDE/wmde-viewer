@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.11.0"
+version = "1.12.0"
 description = "Image viewer for the WMDE desktop"
 edition = "2024"
 authors = ["Bryan Hyland <bryan.hyland32@gmail.com>"]
@@ -80,6 +80,7 @@ libcosmic = { path = "../libcosmic" }
 cosmic-config = { path = "../libcosmic/cosmic-config" }
 cosmic-config-derive = { path = "../libcosmic/cosmic-config-derive" }
 cosmic-theme = { path = "../libcosmic/cosmic-theme" }
+cosmic-launch = { path = "../libcosmic/cosmic-launch" }
 iced = { path = "../libcosmic/iced" }
 iced_accessibility = { path = "../libcosmic/iced/accessibility" }
 iced_core = { path = "../libcosmic/iced/core" }
