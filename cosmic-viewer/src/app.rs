@@ -2188,6 +2188,15 @@ impl Application for CosmicViewer {
         Task::none()
     }
 
+    // WMDE: libcosmic shows `dialog()` in a window of its own and calls this both for Escape
+    // and for that window's close button or Alt+F4. Either one cancels the unsaved-edits
+    // prompt, as its Cancel button does. The viewer's other uses of Escape stay in
+    // `KeyPressed`.
+    fn on_escape(&mut self) -> Task<Action<Self::Message>> {
+        self.unsaved_dialog = None;
+        Task::none()
+    }
+
     fn dialog(&self) -> Option<Element<'_, Self::Message>> {
         if self.unsaved_dialog.is_some() {
             let mut row = widget::row::with_capacity(3).align_y(Alignment::Center);
