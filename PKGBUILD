@@ -21,7 +21,8 @@ license=('GPL-3.0-only')
 # JPEG through libturbojpeg. Check the final list against readelf -d after the first build.
 #
 # libxkbcommon is NEEDED as well, not dlopen'd: winit resolves the keyboard map through it.
-depends=('glibc' 'gcc-libs' 'libxkbcommon' 'wayland' 'libheif' 'libjpeg-turbo')
+# noto-fonts: the toolkit embeds no fonts, the interface is drawn with Noto Sans.
+depends=('glibc' 'gcc-libs' 'noto-fonts' 'libxkbcommon' 'wayland' 'libheif' 'libjpeg-turbo')
 # The viewer took over wmde-photos, the stack's former picture viewer, as wmde-settings took
 # over wmde-sysinfo: replaces makes `pacman -Syu` remove an installed wmde-photos, which
 # dropping it from the repo alone would leave behind as a foreign package; conflicts covers
