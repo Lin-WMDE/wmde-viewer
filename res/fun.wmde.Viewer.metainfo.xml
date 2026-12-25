@@ -8,7 +8,7 @@
     <!-- Forked from pop-os/cosmic-viewer; originally created by Bryan Hyland and System76 -->
     <update_contact>bryan.hyland32@gmail.com</update_contact>
     <url type="homepage">https://wmde.fun</url>
-    <url type="bugtracker">https://github.com/Lin-WMDE/wmde-viewer/issues</url>
+    <url type="bugtracker">https://github.com/Lin-WMDE/wmde-desktop/issues</url>
     <name>Viewer</name>
     <summary>Image viewer for the WMDE desktop</summary>
     <description>
