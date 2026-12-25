@@ -5126,6 +5126,7 @@ mod tests {
     use image::{Rgba, RgbaImage};
     use std::sync::Mutex;
     use tempfile::TempDir;
+    use viewer_tools::annotate::PenOperation;
 
     #[test]
     fn a_menu_is_as_wide_as_its_longest_label() {
@@ -5204,18 +5205,53 @@ mod tests {
         image::open(picture).unwrap().to_rgba8()
     }
 
+    type Edit = fn(&mut CosmicViewer);
+
+    fn turn(viewer: &mut CosmicViewer) {
+        edit(viewer, EditMessage::RotateRight);
+    }
+
+    fn crop(viewer: &mut CosmicViewer) {
+        edit(viewer, EditMessage::Crop);
+        edit(viewer, EditMessage::CropRatio(CropRatio::Fixed(1, 1)));
+        edit(viewer, EditMessage::CropApply);
+    }
+
+    /// A red stroke along the top left corner, clear of the middle a crop keeps.
+    fn draw(viewer: &mut CosmicViewer) {
+        viewer.viewport.commit(Box::new(PenOperation {
+            points: vec![Point::new(2.0, 4.0), Point::new(20.0, 4.0)],
+            color: Color::from_rgb(1.0, 0.0, 0.0),
+            width: 4.0,
+        }));
+    }
+
     // `assert!`, not `assert_eq!`: a failure would print every pixel.
     #[test]
     fn revert_all_shows_the_picture_as_it_was() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut viewer, picture) = viewer(&dir);
-        edit(&mut viewer, EditMessage::RotateRight);
-        edit(&mut viewer, EditMessage::RevertAll);
-        assert!(shown(&viewer) == original(&picture), "not on the canvas");
-        assert!(
-            saved(&mut viewer, &picture) == original(&picture),
-            "not in the file"
-        );
+        let cases: [(&str, &[Edit]); 4] = [
+            ("turn", &[turn]),
+            ("crop", &[crop]),
+            ("drawing", &[draw]),
+            ("all three", &[turn, draw, crop]),
+        ];
+        for (name, edits) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut viewer, picture) = viewer(&dir);
+            for edit in edits {
+                edit(&mut viewer);
+            }
+            assert!(viewer.has_unsaved_edits(), "{name}: no edit was made");
+            assert!(saved(&mut viewer, &picture) != original(&picture), "{name}");
+
+            edit(&mut viewer, EditMessage::RevertAll);
+            assert!(!viewer.has_unsaved_edits(), "{name}: edits are left");
+            assert!(shown(&viewer) == original(&picture), "{name}: canvas");
+            assert!(
+                saved(&mut viewer, &picture) == original(&picture),
+                "{name}: file"
+            );
+        }
     }
 
     #[test]
@@ -5234,11 +5270,29 @@ mod tests {
         let (mut viewer, picture) = viewer(&dir);
         edit(&mut viewer, EditMessage::RotateRight);
         edit(&mut viewer, EditMessage::RevertAll);
-        edit(&mut viewer, EditMessage::Crop);
-        edit(&mut viewer, EditMessage::CropRatio(CropRatio::Fixed(1, 1)));
-        edit(&mut viewer, EditMessage::CropApply);
+        crop(&mut viewer);
         assert!(viewer.has_unsaved_edits());
         assert!(saved(&mut viewer, &picture) == shown(&viewer));
+        // "Save" writes over the picture itself.
+        let on_canvas = shown(&viewer);
+        _ = viewer.update(ViewerMessage::Save);
+        assert!(original(&picture) == on_canvas);
+    }
+
+    #[test]
+    fn a_drawing_after_revert_all_is_saved_where_it_was_drawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = viewer(&dir);
+        draw(&mut viewer);
+        let drawn = saved(&mut viewer, &picture);
+        edit(&mut viewer, EditMessage::RevertAll);
+
+        edit(&mut viewer, EditMessage::RotateRight);
+        edit(&mut viewer, EditMessage::RevertAll);
+        draw(&mut viewer);
+        // The stroke lies over the picture the canvas shows, so that one has to be the original.
+        assert!(shown(&viewer) == original(&picture));
+        assert!(saved(&mut viewer, &picture) == drawn);
     }
 
     #[test]
