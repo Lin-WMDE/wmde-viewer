@@ -3,8 +3,8 @@ app-name = Переглядач
 app-description = Переглядач зображень для стільниці WMDE
 
 ## About
-menu-about = Про Переглядач...
-repository = Сховище
+menu-about = Про програму
+repository = Репозиторій
 support = Підтримка
 
 # Menu - File
@@ -122,6 +122,10 @@ startup = Запуск
 show-navbar = Показувати панель навігації під час запуску
 
 type-here = Напишіть тут...
+
+# WMDE: the Help menu
+menu-help = Довідка
+menu-report-problem = Повідомити про помилку
 
 # WMDE additions: interface strings upstream keeps outside fl!()
 no-open-file = Файл не відкрито

@@ -57,6 +57,8 @@ pub enum ViewerMessage {
     OpenFolderDialog,
     OpenRecent(usize),
     OpenContaining,
+    /// WMDE: a link of the Help menu.
+    LaunchUrl(&'static str),
     Save,
     SaveAs,
     SavedAs(PathBuf),

@@ -124,6 +124,14 @@ fn build_view_menu(has_image: bool) -> Vec<menu::Item<MenuAction, String>> {
         make_button(fl!("menu-image-details"), None, MenuAction::ImageDetails),
         menu::Item::Divider,
         menu::Item::Button(fl!("settings"), None, MenuAction::Settings),
+    ]
+}
+
+/// WMDE: the last menu of the bar, the same in every program of the desktop.
+fn build_help_menu() -> Vec<menu::Item<MenuAction, String>> {
+    vec![
+        menu::Item::Button(fl!("repository"), None, MenuAction::Repository),
+        menu::Item::Button(fl!("menu-report-problem"), None, MenuAction::ReportProblem),
         menu::Item::Divider,
         menu::Item::Button(fl!("menu-about"), None, MenuAction::About),
     ]
@@ -157,6 +165,7 @@ pub fn menu_bar<'a>(
                 (fl!("menu-file"), file_menu),
                 (fl!("menu-edit"), edit_menu),
                 (fl!("menu-view"), view_menu),
+                (fl!("menu-help"), build_help_menu()),
             ],
         )
 }

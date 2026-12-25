@@ -12,6 +12,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use viewer_canvas::CanvasMessage;
 
+/// WMDE: the source of the viewer, for the Help menu and About.
+pub const REPOSITORY_URL: &str = "https://github.com/Lin-WMDE/wmde-viewer";
+
+/// WMDE: where problems are reported: one tracker for the whole desktop.
+pub const ISSUES_URL: &str = "https://github.com/Lin-WMDE/wmde-desktop/issues";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuAction {
     OpenFile,
@@ -36,6 +42,8 @@ pub enum MenuAction {
     Fullscreen,
     SetWallpaper,
     MoveToTrash,
+    Repository,
+    ReportProblem,
     About,
 }
 
@@ -70,6 +78,9 @@ impl MenuAction {
             Self::Settings => ViewerMessage::Context(ContextMessage::Settings),
             Self::SetWallpaper => ViewerMessage::SetWallpaper,
             Self::MoveToTrash => ViewerMessage::MoveToTrash,
+            // WMDE: the Help menu's links
+            Self::Repository => ViewerMessage::LaunchUrl(REPOSITORY_URL),
+            Self::ReportProblem => ViewerMessage::LaunchUrl(ISSUES_URL),
         }
     }
 }

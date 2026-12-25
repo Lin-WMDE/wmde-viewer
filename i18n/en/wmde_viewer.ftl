@@ -3,7 +3,7 @@ app-name = Viewer
 app-description = Image viewer for the WMDE desktop
 
 ## About
-menu-about = About Viewer...
+menu-about = About
 repository = Repository
 support = Support
 
@@ -122,6 +122,10 @@ startup = Startup
 show-navbar = Show navigation bar on launch
 
 type-here = Type here...
+
+# WMDE: the Help menu
+menu-help = Help
+menu-report-problem = Report a problem
 
 # WMDE additions: interface strings upstream keeps outside fl!()
 no-open-file = No Open File

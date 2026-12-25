@@ -1838,11 +1838,8 @@ impl Application for CosmicViewer {
                 .license("GPL-3.0-only")
                 .developers([("System76", "info@system76.com")])
                 .links([
-                    (fl!("repository"), "https://github.com/Lin-WMDE/wmde-viewer"),
-                    (
-                        fl!("support"),
-                        "https://github.com/Lin-WMDE/wmde-viewer/issues",
-                    ),
+                    (fl!("repository"), key_binds::REPOSITORY_URL),
+                    (fl!("support"), key_binds::ISSUES_URL),
                 ]),
         };
 
@@ -2422,6 +2419,11 @@ impl Application for CosmicViewer {
                         tracing::error!("cannot open {}: {failure}", dir.display());
                         Action::App(ViewerMessage::ShowError(fl!("error-open-folder")))
                     }));
+                }
+            }
+            ViewerMessage::LaunchUrl(url) => {
+                if let Err(err) = open::that_detached(url) {
+                    tracing::error!("cannot open {url}: {err}");
                 }
             }
             ViewerMessage::Save => match self.save_in_place() {
