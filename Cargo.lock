@@ -7707,6 +7707,7 @@ dependencies = [
  "rust-embed",
  "serde",
  "smol_str",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

@@ -311,6 +311,40 @@ impl CosmicViewer {
         }
     }
 
+    /// WMDE: drop every edit and put the picture back on the canvas as it was loaded. With
+    /// `revert_all` alone the canvas went on showing a turned or cropped picture, while the next
+    /// edits and the save worked on the original: the file got what was not on screen.
+    fn revert_edits(&mut self) -> Task<Action<ViewerMessage>> {
+        let reshaped = self
+            .viewport
+            .operations()
+            .iter()
+            .any(|op| op.as_any().is::<RotateOperation>() || op.as_any().is::<CropOperation>());
+        let (zoom, pan) = (self.viewport.zoom(), self.viewport.pan());
+
+        self.viewport.cancel_tool();
+        self.viewport.revert_all();
+        self.reset_editing();
+
+        let Some(path) = self.nav.current().cloned() else {
+            return Task::none();
+        };
+        if self.canvas_path.as_ref() != Some(&path) {
+            // The canvas still holds the previous picture; the current one is on its way.
+            return Task::none();
+        }
+        if !self.cache.contains_full(&path) {
+            return self.load_full_image(path);
+        }
+        self.show_cached(path);
+        // Annotations leave the picture its shape, so the view stays where it was.
+        if !reshaped {
+            self.viewport.set_zoom(zoom);
+            self.viewport.set_pan(pan);
+        }
+        Task::none()
+    }
+
     /// Save the edited picture over its own file and reload it. `Err` carries the toast; the
     /// edits are kept then.
     fn save_in_place(
@@ -2489,18 +2523,14 @@ impl Application for CosmicViewer {
                 }
                 // WMDE: see save_in_place. A picture saved over itself is read again here, as
                 // there, rather than left to the watcher, which is not the only one to say so.
-                let reload = if self.nav.current() == Some(&path) {
+                if self.nav.current() == Some(&path) {
                     self.details_stamp = self.details_stamp.wrapping_add(1);
                     self.cache.remove_full(&path);
                     self.cache.remove_thumbnail(&path);
-                    self.load_full_image(path)
-                } else {
-                    Task::none()
-                };
-
-                self.viewport.cancel_tool();
-                self.viewport.revert_all();
-                return Task::batch([reload, self.resolve_pending()]);
+                }
+                // A copy saved elsewhere leaves this file open, so the canvas goes back to it.
+                let revert = self.revert_edits();
+                return Task::batch([revert, self.resolve_pending()]);
             }
             ViewerMessage::Quit => {
                 // WMDE: a wallpaper still being set is finished first: the thread would die
@@ -2535,10 +2565,8 @@ impl Application for CosmicViewer {
                 }
                 UnsavedChoice::SaveAs => return self.update(ViewerMessage::SaveAs),
                 UnsavedChoice::Discard => {
-                    self.viewport.cancel_tool();
-                    self.viewport.revert_all();
-                    self.text_editing = false;
-                    return self.resolve_pending();
+                    let revert = self.revert_edits();
+                    return Task::batch([revert, self.resolve_pending()]);
                 }
                 UnsavedChoice::Cancel => {
                     self.unsaved_dialog = None;
@@ -4612,10 +4640,7 @@ impl Application for CosmicViewer {
                             }
                         }
                     }
-                    EditMessage::RevertAll => {
-                        self.viewport.select_target = None;
-                        self.viewport.revert_all()
-                    }
+                    EditMessage::RevertAll => return self.revert_edits(),
                 }
             }
             ViewerMessage::Surface(action) => {
@@ -5096,8 +5121,11 @@ fn tool_toggle_class(selected: bool) -> theme::Button {
 
 #[cfg(test)]
 mod tests {
-    use super::menu_width;
-    use crate::menu::MENU_MIN_WIDTH;
+    use super::*;
+    use crate::{icon_cache::IconCache, menu::MENU_MIN_WIDTH};
+    use image::{Rgba, RgbaImage};
+    use std::sync::Mutex;
+    use tempfile::TempDir;
 
     #[test]
     fn a_menu_is_as_wide_as_its_longest_label() {
@@ -5114,5 +5142,166 @@ mod tests {
             menu_width(["Copy image ".repeat(20).as_str()], 320.0),
             320.0
         );
+    }
+
+    /// A viewer with the picture of `dir` on the canvas, as when it has loaded. The picture is
+    /// not square and no two of its pixels are alike, so a turn shows.
+    fn viewer(dir: &TempDir) -> (CosmicViewer, PathBuf) {
+        let path = dir.path().join("picture.png");
+        let picture = RgbaImage::from_fn(64, 32, |x, y| {
+            Rgba([u8::try_from(x).unwrap(), u8::try_from(y).unwrap(), 128, 255])
+        });
+        picture.save(&path).unwrap();
+
+        crate::ICON_CACHE.get_or_init(|| Mutex::new(IconCache::new()));
+        let (mut viewer, _) = CosmicViewer::init(Core::default(), Vec::new());
+        viewer
+            .nav
+            .set_images(dir.path().to_path_buf(), vec![path.clone()], Some(&path));
+        viewer.cache.insert_full(
+            path.clone(),
+            CachedImage {
+                handle: Handle::from_rgba(64, 32, picture.clone().into_raw()),
+                image: Arc::new(DynamicImage::ImageRgba8(picture)),
+                width: 64,
+                height: 32,
+            },
+        );
+        viewer.show_cached(path.clone());
+        viewer
+            .viewport
+            .last_bounds()
+            .set(Rectangle::new(Point::ORIGIN, Size::new(640.0, 640.0)));
+        (viewer, path)
+    }
+
+    fn edit(viewer: &mut CosmicViewer, message: EditMessage) {
+        _ = viewer.update(ViewerMessage::Edit(message));
+    }
+
+    /// The picture on the canvas, without the annotations drawn over it.
+    fn shown(viewer: &CosmicViewer) -> RgbaImage {
+        let Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        } = &viewer.viewport.image().unwrap().handle
+        else {
+            panic!("the canvas holds no pixels");
+        };
+        RgbaImage::from_raw(*width, *height, pixels.to_vec()).unwrap()
+    }
+
+    /// The picture "Save" and "Save as" write.
+    fn saved(viewer: &mut CosmicViewer, picture: &Path) -> RgbaImage {
+        let path = picture.with_file_name("saved.png");
+        assert!(viewer.write_edits(&path, false).is_ok());
+        image::open(path).unwrap().to_rgba8()
+    }
+
+    fn original(picture: &Path) -> RgbaImage {
+        image::open(picture).unwrap().to_rgba8()
+    }
+
+    // `assert!`, not `assert_eq!`: a failure would print every pixel.
+    #[test]
+    fn revert_all_shows_the_picture_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = viewer(&dir);
+        edit(&mut viewer, EditMessage::RotateRight);
+        edit(&mut viewer, EditMessage::RevertAll);
+        assert!(shown(&viewer) == original(&picture), "not on the canvas");
+        assert!(
+            saved(&mut viewer, &picture) == original(&picture),
+            "not in the file"
+        );
+    }
+
+    #[test]
+    fn a_turn_after_revert_all_is_saved_as_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = viewer(&dir);
+        edit(&mut viewer, EditMessage::RotateRight);
+        edit(&mut viewer, EditMessage::RevertAll);
+        edit(&mut viewer, EditMessage::RotateLeft);
+        assert!(saved(&mut viewer, &picture) == shown(&viewer));
+    }
+
+    #[test]
+    fn a_crop_after_revert_all_is_saved_as_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = viewer(&dir);
+        edit(&mut viewer, EditMessage::RotateRight);
+        edit(&mut viewer, EditMessage::RevertAll);
+        edit(&mut viewer, EditMessage::Crop);
+        edit(&mut viewer, EditMessage::CropRatio(CropRatio::Fixed(1, 1)));
+        edit(&mut viewer, EditMessage::CropApply);
+        assert!(viewer.has_unsaved_edits());
+        assert!(saved(&mut viewer, &picture) == shown(&viewer));
+    }
+
+    #[test]
+    fn revert_all_without_edits_leaves_the_picture_editable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = viewer(&dir);
+        // Its key works when the menu item is grey.
+        edit(&mut viewer, EditMessage::RevertAll);
+        edit(&mut viewer, EditMessage::RotateRight);
+        assert!(shown(&viewer) != original(&picture));
+        assert!(saved(&mut viewer, &picture) == shown(&viewer));
+    }
+
+    #[test]
+    fn revert_all_keeps_the_view_unless_the_picture_changed_its_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, _) = viewer(&dir);
+        viewer.viewport.set_zoom(3.0);
+        viewer.viewport.set_pan(Vector::new(7.0, 5.0));
+        edit(&mut viewer, EditMessage::RevertAll);
+        assert_eq!(
+            (viewer.viewport.zoom(), viewer.viewport.pan()),
+            (3.0, Vector::new(7.0, 5.0))
+        );
+        edit(&mut viewer, EditMessage::RotateRight);
+        edit(&mut viewer, EditMessage::RevertAll);
+        assert_eq!(
+            (viewer.viewport.zoom(), viewer.viewport.pan()),
+            (1.0, Vector::ZERO)
+        );
+    }
+
+    #[test]
+    fn a_turn_after_saving_a_copy_is_saved_as_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = viewer(&dir);
+        edit(&mut viewer, EditMessage::RotateRight);
+        _ = viewer.update(ViewerMessage::SavedAs(picture.with_file_name("copy.png")));
+        edit(&mut viewer, EditMessage::RotateLeft);
+        assert!(saved(&mut viewer, &picture) == shown(&viewer));
+    }
+
+    #[test]
+    fn a_turn_after_discarding_the_edits_is_saved_as_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = viewer(&dir);
+        edit(&mut viewer, EditMessage::RotateRight);
+        // What waited on the answer left the same picture open, as a cancelled file dialog does.
+        viewer.unsaved_dialog = Some(PendingAction::Replay(Box::new(ViewerMessage::Cancelled)));
+        _ = viewer.update(ViewerMessage::Unsaved(UnsavedChoice::Discard));
+        edit(&mut viewer, EditMessage::RotateLeft);
+        assert!(saved(&mut viewer, &picture) == shown(&viewer));
+    }
+
+    #[test]
+    fn undo_and_redo_are_saved_as_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = viewer(&dir);
+        edit(&mut viewer, EditMessage::RotateRight);
+        edit(&mut viewer, EditMessage::Undo);
+        assert!(shown(&viewer) == original(&picture));
+        edit(&mut viewer, EditMessage::Redo);
+        assert!(shown(&viewer) != original(&picture));
+        assert!(saved(&mut viewer, &picture) == shown(&viewer));
     }
 }
