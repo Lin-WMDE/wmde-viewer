@@ -2181,13 +2181,6 @@ impl Application for CosmicViewer {
         toaster(&self.toasts, view)
     }
 
-    // WMDE: libcosmic maximizes the window on F11. Here F11 is a shortcut of the viewer's
-    // own fullscreen, rebindable like the rest, so the framework's handling is switched off;
-    // it also maximized the main window from the About window.
-    fn on_fullscreen(&mut self) -> Task<Action<Self::Message>> {
-        Task::none()
-    }
-
     // WMDE: libcosmic shows `dialog()` in a window of its own and calls this both for Escape
     // and for that window's close button or Alt+F4. Either one cancels the unsaved-edits
     // prompt, as its Cancel button does. The viewer's other uses of Escape stay in
