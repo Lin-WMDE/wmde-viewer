@@ -10,8 +10,11 @@ use cosmic::{
 };
 use std::{collections::HashMap, sync::LazyLock};
 
-/// WMDE: the width of the viewer's menus, the menu bar's and the canvas context menu's.
+/// WMDE: the width limit of the viewer's menus, the menu bar's and the canvas context menu's.
 pub const MENU_WIDTH: u16 = 320;
+
+/// WMDE: the narrowest menu, libcosmic's own private `MENU_MIN_WIDTH`.
+pub const MENU_MIN_WIDTH: f32 = 120.0;
 
 static MENU_ID: LazyLock<cosmic::widget::Id> =
     LazyLock::new(|| cosmic::widget::Id::new("responsive-menu"));

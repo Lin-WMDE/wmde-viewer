@@ -831,14 +831,13 @@ impl CosmicViewer {
         content.into()
     }
 
-    // WMDE: the stack's menu standard: every item opens with the icon column, the box is
-    // `menu_popup`, and the width is the viewer's own menu bar width, which also keeps the
-    // longest Ukrainian label on one line.
-    fn build_context_menu_element<'a>() -> Element<'a, ViewerMessage> {
-        let menu_item = |label: String, message: ViewerMessage| -> Element<'a, ViewerMessage> {
-            menu_button(vec![menu_widget::icon_column(None), text(label).into()])
-                .on_press(message)
-                .into()
+    // WMDE: the stack's menu standard, see `menu_popup`; the width limit is the menu bar's.
+    // `can_revert`: there is an edit to revert, as for the same item of the Edit menu.
+    fn build_context_menu_element<'a>(can_revert: bool) -> Element<'a, ViewerMessage> {
+        let menu_item = |label: String, message: ViewerMessage| MenuEntry {
+            icon: None,
+            label,
+            message: Some(message),
         };
 
         menu_popup(
@@ -848,10 +847,11 @@ impl CosmicViewer {
                     ViewerMessage::CopyToClipboard,
                 ),
                 menu_item(fl!("menu-copy-file-path"), ViewerMessage::CopyFilePath),
-                menu_item(
-                    fl!("menu-revert-all"),
-                    ViewerMessage::Edit(EditMessage::RevertAll),
-                ),
+                MenuEntry {
+                    icon: None,
+                    label: fl!("menu-revert-all"),
+                    message: can_revert.then_some(ViewerMessage::Edit(EditMessage::RevertAll)),
+                },
                 menu_item(
                     fl!("menu-image-details"),
                     ViewerMessage::Context(ContextMessage::ImageDetails),
@@ -2119,7 +2119,9 @@ impl Application for CosmicViewer {
             && self.delete_dialog.is_none()
         {
             pop = pop
-                .popup(Self::build_context_menu_element())
+                .popup(Self::build_context_menu_element(
+                    self.viewport.can_undo() || self.viewport.can_redo(),
+                ))
                 .position(widget::popover::Position::Point(point))
                 .on_close(ViewerMessage::Canvas(CanvasMessage::ContextMenu(None)));
         }
@@ -4728,13 +4730,70 @@ fn zoom_label<'a>(percent: String) -> Element<'a, ViewerMessage> {
         .into()
 }
 
-/// WMDE: the width of the toolbar's choice menus: crop ratio, shape and stroke.
+/// WMDE: the width limit of the toolbar's choice menus: crop ratio, shape and stroke.
 const CHOICE_MENU_WIDTH: f32 = 160.0;
 
+/// WMDE: the size of the labels in `menu_popup`, that of `text::body`.
+const MENU_TEXT_SIZE: f32 = 12.0;
+
+/// WMDE: one entry of a menu drawn by `menu_popup`.
+struct MenuEntry<'a> {
+    /// What stands in the icon column.
+    icon: Option<Element<'a, ViewerMessage>>,
+    label: String,
+    /// `None` greys the entry out.
+    message: Option<ViewerMessage>,
+}
+
+/// WMDE: the width of a menu with these labels: that of the longest one, between the narrowest
+/// menu of the stack and `max_width`. The items fill the menu, so the layout cannot tell it.
+fn menu_width<'a>(labels: impl IntoIterator<Item = &'a str>, max_width: f32) -> f32 {
+    use iced::advanced::text::{self, Text, paragraph::Plain};
+    type Paragraph = <cosmic::Renderer as text::Renderer>::Paragraph;
+
+    let longest = labels
+        .into_iter()
+        .map(|label| {
+            Plain::<Paragraph>::new(Text {
+                content: label.to_string(),
+                bounds: Size::INFINITE,
+                size: iced::Pixels(MENU_TEXT_SIZE),
+                line_height: text::LineHeight::default(),
+                font: cosmic::font::default(),
+                align_x: text::Alignment::Left,
+                align_y: Vertical::Top,
+                shaping: text::Shaping::Advanced,
+                wrapping: text::Wrapping::default(),
+                ellipsize: text::Ellipsize::default(),
+            })
+            .min_width()
+            .ceil()
+        })
+        .fold(0.0, f32::max);
+    // Border, menu padding and item padding, the same on both sides.
+    let side = 1.0 + menu_widget::PADDING + f32::from(menu_widget::ITEM_PADDING);
+    let icon = f32::from(menu_widget::ICON_SIZE) + menu_widget::ICON_GAP;
+    (side + icon + longest + side).clamp(crate::menu::MENU_MIN_WIDTH, max_width)
+}
+
 /// WMDE: a menu box after the stack's menu standard - 1 px border plus the menu padding, the
-/// menu radius, the base colour of the background container - holding `items` edge to edge. Drawn
-/// over the window, not as a popup surface, so the background is forced opaque.
-fn menu_popup(items: Vec<Element<'_, ViewerMessage>>, width: f32) -> Element<'_, ViewerMessage> {
+/// menu radius, the base colour of the background container - holding `entries` edge to edge, as
+/// wide as the longest of them; one longer than `max_width` is ellipsized. Drawn over the window,
+/// not as a popup surface, so the background is forced opaque.
+fn menu_popup(entries: Vec<MenuEntry<'_>>, max_width: f32) -> Element<'_, ViewerMessage> {
+    use iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
+
+    let width = menu_width(entries.iter().map(|entry| entry.label.as_str()), max_width);
+    let items = entries.into_iter().map(|entry| {
+        menu_button(vec![
+            menu_widget::icon_column(entry.icon),
+            text::body(entry.label)
+                .ellipsize(Ellipsize::Middle(EllipsizeHeightLimit::Lines(1)))
+                .into(),
+        ])
+        .on_press_maybe(entry.message)
+        .into()
+    });
     // `with_children`, not `from_vec`: only `push` widens the column to its Fill items, and a
     // shrink column lays them out zero wide - an empty menu box.
     container(Column::with_children(items))
@@ -4760,13 +4819,13 @@ fn menu_popup(items: Vec<Element<'_, ViewerMessage>>, width: f32) -> Element<'_,
 
 /// WMDE: one entry of a choice menu. The selected one carries the accent check mark in the icon
 /// column, as a menu marks a checked item; the others show `icon`, if any.
-fn choice_item<'a>(
-    icon: Option<Element<'a, ViewerMessage>>,
+fn choice_item(
+    icon: Option<Element<'_, ViewerMessage>>,
     label: String,
     selected: bool,
     message: ViewerMessage,
-) -> Element<'a, ViewerMessage> {
-    let slot = if selected {
+) -> MenuEntry<'_> {
+    let icon = if selected {
         Some(
             icon::from_name("object-select-symbolic")
                 .size(menu_widget::ICON_SIZE)
@@ -4781,12 +4840,11 @@ fn choice_item<'a>(
     } else {
         icon
     };
-    menu_button(vec![
-        menu_widget::icon_column(slot),
-        text::body(label).into(),
-    ])
-    .on_press(message)
-    .into()
+    MenuEntry {
+        icon,
+        label,
+        message: Some(message),
+    }
 }
 
 fn detail_row<'a>(label: String, value: String) -> Element<'a, ViewerMessage> {
@@ -5033,5 +5091,28 @@ fn tool_toggle_class(selected: bool) -> theme::Button {
                 t,
             )
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::menu_width;
+    use crate::menu::MENU_MIN_WIDTH;
+
+    #[test]
+    fn a_menu_is_as_wide_as_its_longest_label() {
+        let long = "Copy image to the clipboard";
+        let width = menu_width([long], 320.0);
+        assert!(width > MENU_MIN_WIDTH && width < 320.0, "{width}");
+        assert_eq!(menu_width(["Copy", long, "Move"], 320.0), width);
+    }
+
+    #[test]
+    fn a_menu_keeps_within_its_limits() {
+        assert_eq!(menu_width(["1:1"], 320.0), MENU_MIN_WIDTH);
+        assert_eq!(
+            menu_width(["Copy image ".repeat(20).as_str()], 320.0),
+            320.0
+        );
     }
 }
