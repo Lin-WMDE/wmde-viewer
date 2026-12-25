@@ -6,7 +6,6 @@
     <project_group>WMDE</project_group>
     <developer_name>WMDE</developer_name>
     <!-- Forked from pop-os/cosmic-viewer; originally created by Bryan Hyland and System76 -->
-    <update_contact>bryan.hyland32@gmail.com</update_contact>
     <url type="homepage">https://wmde.fun</url>
     <url type="bugtracker">https://github.com/Lin-WMDE/wmde-desktop/issues</url>
     <name>Viewer</name>
