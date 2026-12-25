@@ -2425,7 +2425,14 @@ impl Application for CosmicViewer {
                     }
                 });
             }
-            ViewerMessage::Open(path) => tasks.push(self.open_path(path)),
+            ViewerMessage::Open(path) => {
+                // WMDE: the question before the file dialog does not cover the edits made while
+                // the dialog was open.
+                if self.guard_unsaved(ViewerMessage::Open(path.clone())) {
+                    return Task::none();
+                }
+                tasks.push(self.open_path(path));
+            }
             ViewerMessage::OpenRecent(_idx) => {}
             ViewerMessage::OpenContaining => {
                 // WMDE: off the thread that draws the window. `open::that` waits for the opener
@@ -3250,6 +3257,14 @@ impl Application for CosmicViewer {
                     }
                 }
                 NavMessage::GridActivate(idx) => {
+                    // WMDE: a click on the thumbnail of the picture being edited. Showing it
+                    // again would drop the edits without a question.
+                    if self.nav.index() == Some(idx)
+                        && self.has_unsaved_edits()
+                        && self.canvas_path.as_ref() == self.nav.current()
+                    {
+                        return Task::none();
+                    }
                     if self.nav.index() != Some(idx)
                         && self.guard_unsaved(ViewerMessage::Nav(NavMessage::GridActivate(idx)))
                     {
@@ -5123,6 +5138,7 @@ fn tool_toggle_class(selected: bool) -> theme::Button {
 mod tests {
     use super::*;
     use crate::{icon_cache::IconCache, menu::MENU_MIN_WIDTH};
+    use cosmic::iced::keyboard::key::{NativeCode, Physical};
     use image::{Rgba, RgbaImage};
     use std::sync::Mutex;
     use tempfile::TempDir;
@@ -5357,5 +5373,104 @@ mod tests {
         edit(&mut viewer, EditMessage::Redo);
         assert!(shown(&viewer) != original(&picture));
         assert!(saved(&mut viewer, &picture) == shown(&viewer));
+    }
+
+    /// Whether everything done to the picture is still there: the edit, and the view of it.
+    fn assert_untouched(viewer: &CosmicViewer, picture: &Path) {
+        assert_eq!(viewer.nav.current().map(PathBuf::as_path), Some(picture));
+        assert!(viewer.has_unsaved_edits(), "the edits are gone");
+        assert!(shown(viewer) != original(picture), "the turn is gone");
+        assert_eq!(
+            (viewer.viewport.zoom(), viewer.viewport.pan()),
+            (3.0, Vector::new(7.0, 5.0))
+        );
+    }
+
+    fn turned_and_zoomed(dir: &TempDir) -> (CosmicViewer, PathBuf) {
+        let (mut viewer, picture) = viewer(dir);
+        turn(&mut viewer);
+        viewer.viewport.set_zoom(3.0);
+        viewer.viewport.set_pan(Vector::new(7.0, 5.0));
+        (viewer, picture)
+    }
+
+    fn press(viewer: &mut CosmicViewer, key: Named) {
+        _ = viewer.update(ViewerMessage::KeyPressed(
+            Key::Named(key),
+            Modifiers::NONE,
+            None,
+            Physical::Unidentified(NativeCode::Unidentified),
+        ));
+    }
+
+    #[test]
+    fn a_click_on_the_open_thumbnail_keeps_the_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = turned_and_zoomed(&dir);
+        _ = viewer.update(ViewerMessage::Nav(NavMessage::GridActivate(0)));
+        assert_untouched(&viewer, &picture);
+        assert!(viewer.unsaved_dialog.is_none());
+    }
+
+    #[test]
+    fn the_arrows_keep_the_edits_of_the_only_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = turned_and_zoomed(&dir);
+        for key in [
+            Named::ArrowLeft,
+            Named::ArrowRight,
+            Named::ArrowUp,
+            Named::ArrowDown,
+        ] {
+            press(&mut viewer, key);
+            assert_untouched(&viewer, &picture);
+        }
+        assert!(viewer.unsaved_dialog.is_none());
+    }
+
+    #[test]
+    fn another_picture_asks_about_the_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = turned_and_zoomed(&dir);
+        let other = picture.with_file_name("the next one.png");
+        std::fs::copy(&picture, &other).unwrap();
+        viewer.nav.set_images(
+            dir.path().to_path_buf(),
+            vec![picture.clone(), other.clone()],
+            Some(&picture),
+        );
+
+        _ = viewer.update(ViewerMessage::Nav(NavMessage::GridActivate(1)));
+        assert!(viewer.unsaved_dialog.is_some(), "a click did not ask");
+        assert_untouched(&viewer, &picture);
+
+        _ = viewer.update(ViewerMessage::Unsaved(UnsavedChoice::Cancel));
+        press(&mut viewer, Named::ArrowRight);
+        assert!(viewer.unsaved_dialog.is_some(), "an arrow did not ask");
+        assert_untouched(&viewer, &picture);
+
+        _ = viewer.update(ViewerMessage::Unsaved(UnsavedChoice::Discard));
+        assert_eq!(viewer.nav.current(), Some(&other));
+        assert!(!viewer.has_unsaved_edits());
+    }
+
+    #[test]
+    fn opening_the_same_file_again_asks_about_the_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut viewer, picture) = turned_and_zoomed(&dir);
+        for message in [
+            ViewerMessage::OpenFileDialog,
+            // Chosen in the dialog, with the edits made while it was open.
+            ViewerMessage::Open(picture.clone()),
+        ] {
+            _ = viewer.update(message);
+            assert!(viewer.unsaved_dialog.is_some());
+            assert_untouched(&viewer, &picture);
+            _ = viewer.update(ViewerMessage::Unsaved(UnsavedChoice::Cancel));
+        }
+
+        _ = viewer.update(ViewerMessage::Open(picture.clone()));
+        _ = viewer.update(ViewerMessage::Unsaved(UnsavedChoice::Discard));
+        assert_eq!(viewer.opening.as_ref(), Some(&picture));
     }
 }
